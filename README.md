@@ -17,12 +17,12 @@ Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```mermaid
 flowchart LR
-  S[(secrets repository<br/>hosts/host/stack.sops.yaml)] -- git pull --ff-only<br/>only with --pull --> C[local clone]
-  K[/etc/sops/age/keys.txt/] --> R
-  C --> R[secrets-render]
-  M[stack repo<br/>secrets-manifest.yaml] --> R
-  R -- one file per secret<br/>owner / group / mode --> O[/run/secrets/stack/]
-  O -- compose secrets: file: --> D[containers]
+  S[("secrets repository<br/>hosts/host/stack.sops.yaml")] -->|"git pull --ff-only<br/>(only with --pull)"| C["local clone"]
+  K["/etc/sops/age/keys.txt"] --> R
+  C --> R["secrets-render"]
+  M["stack repo<br/>secrets-manifest.yaml"] --> R
+  R -->|"one file per secret<br/>owner / group / mode"| O["/run/secrets/stack/"]
+  O -->|"compose secrets: file:"| D["containers"]
 ```
 
 - At boot, the systemd unit runs before `docker.service` and renders from the local clone. It has no network access.
