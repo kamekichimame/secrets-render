@@ -1,0 +1,9 @@
+# Example /etc/secrets-render/config.yaml. Placeholders only (see README: This repository is public).
+version: 1
+host: host-a
+age_key_file: /etc/sops/age/keys.txt
+secrets_repo: /var/lib/secrets-render/secrets
+output_root: /run/secrets
+stacks:
+  - name: example-stack
+    manifest: /srv/example-stack/secrets-manifest.yaml
