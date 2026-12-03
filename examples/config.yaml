@@ -1,9 +1,7 @@
-# Example /etc/secrets-render/config.yaml. Placeholders only (see README: This repository is public).
-version: 1
+# Example /etc/secrets-render/config.yaml. Placeholders only (see CONTRIBUTING.md: This repository is public).
+# Stacks are not listed here: each hosts/host-a/<stack>.manifest.yaml in secrets_repo is one stack.
+version: 2
 host: host-a
 age_key_file: /etc/sops/age/keys.txt
 secrets_repo: /var/lib/secrets-render/secrets
 output_root: /run/secrets
-stacks:
-  - name: example-stack
-    manifest: /srv/example-stack/secrets-manifest.yaml

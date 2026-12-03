@@ -45,15 +45,15 @@ PEM = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
 
 
 class Env:
-    """A temporary host layout: config, manifests, secrets repo, output root."""
+    """A temporary host layout: config, secrets repo (manifests and values), output root."""
 
     def __init__(self, base):
         self.base = base
         self.repo = os.path.join(base, "repo")
+        self.host_dir = os.path.join(self.repo, "hosts", "host-a")
         self.out = os.path.join(base, "run-secrets")
         self.config_path = os.path.join(base, "config.yaml")
-        os.makedirs(os.path.join(self.repo, "hosts", "host-a"))
-        self.stacks = []
+        os.makedirs(self.host_dir)
 
     def add_stack(self, name, files, values, manifest_overrides=None):
         manifest = {
@@ -64,14 +64,12 @@ class Env:
             "files": files,
         }
         manifest.update(manifest_overrides or {})
-        manifest_path = os.path.join(self.base, name + "-manifest.yaml")
-        with open(manifest_path, "w") as handle:
+        with open(os.path.join(self.host_dir, name + ".manifest.yaml"), "w") as handle:
             yaml.safe_dump(manifest, handle)
         self.write_values(name, values)
-        self.stacks.append({"name": name, "manifest": manifest_path})
 
     def write_values(self, name, values):
-        path = os.path.join(self.repo, "hosts", "host-a", name + ".sops.yaml")
+        path = os.path.join(self.host_dir, name + ".sops.yaml")
         with open(path, "w") as handle:
             if isinstance(values, str):
                 handle.write(values)
@@ -80,12 +78,11 @@ class Env:
 
     def write_config(self, **overrides):
         config = {
-            "version": 1,
+            "version": 2,
             "host": "host-a",
             "age_key_file": os.path.join(self.base, "keys.txt"),
             "secrets_repo": self.repo,
             "output_root": self.out,
-            "stacks": self.stacks,
         }
         config.update(overrides)
         with open(self.config_path, "w") as handle:
@@ -157,7 +154,6 @@ class RenderTest(Base):
         self.env.write_config()
         self.assertEqual(self.run_main(), 0, self.stderr)
 
-        self.env.stacks = []
         self.env.add_stack("app", [entry("a")], {"a": "new"})
         self.env.write_config()
         self.assertEqual(self.run_main(), 0, self.stderr)
@@ -188,15 +184,37 @@ class RenderTest(Base):
         self.assertEqual(self.run_main(), 0, self.stderr)
         self.assertEqual(sorted(os.listdir(self.env.out)), [".other.tmp-abc", "app"])
 
-    def test_custom_sops_file_path(self):
-        self.env.add_stack("app", [entry("a")], {"a": "1"})
-        os.rename(
-            os.path.join(self.env.repo, "hosts", "host-a", "app.sops.yaml"),
-            os.path.join(self.env.repo, "custom.yaml"),
-        )
-        self.env.stacks[0]["sops_file"] = "custom.yaml"
+    def test_stacks_are_found_from_manifests_of_this_host_only(self):
+        self.env.add_stack("one", [entry("a")], {"a": "1"})
+        self.env.add_stack("two", [entry("b")], {"b": "2"})
+        other = os.path.join(self.env.repo, "hosts", "host-b")
+        os.makedirs(other)
+        for name in ("three.manifest.yaml", "three.sops.yaml"):
+            shutil.copy(os.path.join(self.env.host_dir, "one." + name.split(".", 1)[1]), os.path.join(other, name))
         self.env.write_config()
         self.assertEqual(self.run_main(), 0, self.stderr)
+        self.assertEqual(sorted(os.listdir(self.env.out)), ["one", "two"])
+
+    def test_sops_file_without_manifest_warns(self):
+        self.env.add_stack("app", [entry("a")], {"a": "1"})
+        self.env.write_values("orphan", {"x": "zzz-orphan"})
+        self.env.write_config()
+        self.assertEqual(self.run_main(), 0, self.stderr)
+        self.assertIn("orphan.sops.yaml has no manifest", self.stderr)
+        self.assertEqual(os.listdir(self.env.out), ["app"])
+        self.assert_no_values_in_log("zzz-orphan")
+
+    def test_no_manifests_warns_and_renders_nothing(self):
+        self.env.write_config()
+        self.assertEqual(self.run_main(), 0, self.stderr)
+        self.assertIn("no manifests in", self.stderr)
+        self.assertFalse(os.path.exists(self.env.out))
+
+    def test_no_host_directory_warns_and_renders_nothing(self):
+        os.rmdir(self.env.host_dir)
+        self.env.write_config()
+        self.assertEqual(self.run_main(), 0, self.stderr)
+        self.assertIn("no manifests in", self.stderr)
 
 
 class FailClosedTest(Base):
@@ -204,7 +222,6 @@ class FailClosedTest(Base):
         self.env.add_stack("app", [entry("a")], {"a": "old"})
         self.env.write_config()
         self.assertEqual(self.run_main(), 0, self.stderr)
-        self.env.stacks = []
 
     def assert_failed_and_untouched(self, code, message):
         self.assertEqual(code, 1, self.stderr)
@@ -250,7 +267,7 @@ class FailClosedTest(Base):
 
     def test_missing_sops_file_fails(self):
         self.env.add_stack("app", [entry("a")], {"a": "1"})
-        os.remove(os.path.join(self.env.repo, "hosts", "host-a", "app.sops.yaml"))
+        os.remove(os.path.join(self.env.host_dir, "app.sops.yaml"))
         self.env.write_config()
         self.assertEqual(self.run_main(), 1, self.stderr)
         self.assertIn("SOPS file not found", self.stderr)
@@ -263,6 +280,15 @@ class FailClosedTest(Base):
         self.assertEqual(self.run_main(), 1, self.stderr)
         self.assertIn("is not a directory", self.stderr)
         self.assertTrue(os.path.islink(os.path.join(self.env.out, "app")))
+
+    def test_invalid_stack_file_name_fails_only_that_stack(self):
+        self.env.add_stack("good", [entry("a")], {"a": "1"})
+        with open(os.path.join(self.env.host_dir, ".manifest.yaml"), "w") as handle:
+            handle.write("version: 1\n")
+        self.env.write_config()
+        self.assertEqual(self.run_main(), 1, self.stderr)
+        self.assertIn("stack name '' is not a valid name", self.stderr)
+        self.assertEqual(os.listdir(self.env.out), ["good"])
 
 
 class ManifestValidationTest(Base):
@@ -282,7 +308,7 @@ class ManifestValidationTest(Base):
         self.expect_stack_error("does not match the config", host="host-b")
 
     def test_stack_mismatch(self):
-        self.expect_stack_error("does not match the config", stack="other")
+        self.expect_stack_error("does not match the file name", stack="other")
 
     def test_directory_mismatch(self):
         self.expect_stack_error("directory must be", directory="/run/secrets/elsewhere")
@@ -339,24 +365,23 @@ class ConfigValidationTest(Base):
         self.assertIn("cannot read", self.stderr)
 
     def test_version(self):
-        self.expect_config_error("version must be 1", version=3)
+        self.expect_config_error("version must be 2", version=3)
+
+    def test_version_1_config_is_rejected_with_a_hint(self):
+        self.expect_config_error(
+            "version 1 configs are no longer supported",
+            version=1,
+            stacks=[{"name": "app", "manifest": "/srv/app/secrets-manifest.yaml"}],
+        )
+
+    def test_stacks_key_is_rejected(self):
+        self.expect_config_error("unknown keys: stacks", stacks=[])
 
     def test_relative_output_root(self):
         self.expect_config_error("output_root must be an absolute path", output_root="run/secrets")
 
-    def test_sops_file_outside_repo(self):
-        self.env.add_stack("app", [entry("a")], {"a": "1"})
-        self.env.stacks[0]["sops_file"] = "../elsewhere.yaml"
-        self.env.write_config()
-        self.assertEqual(self.run_main(), 2)
-        self.assertIn("relative path inside secrets_repo", self.stderr)
-
-    def test_duplicate_stack(self):
-        self.env.add_stack("app", [entry("a")], {"a": "1"})
-        self.env.stacks.append(dict(self.env.stacks[0]))
-        self.env.write_config()
-        self.assertEqual(self.run_main(), 2)
-        self.assertIn("duplicate stack app", self.stderr)
+    def test_missing_secrets_repo(self):
+        self.expect_config_error("is not a directory", secrets_repo=os.path.join(self.tmp, "missing"))
 
     def test_output_root_not_on_tmpfs(self):
         self.env.add_stack("app", [entry("a")], {"a": "1"})
@@ -427,6 +452,26 @@ class PullTest(Base):
         self.assertEqual(self.run_main("--pull"), 0, self.stderr)
         self.assertEqual(self.read("app", "a"), b"v2")
 
+    def test_pulled_manifest_is_rendered_in_the_same_run(self):
+        with open(os.path.join(self.work, "hosts", "host-a", "new.manifest.yaml"), "w") as handle:
+            yaml.safe_dump(
+                {
+                    "version": 1,
+                    "host": "host-a",
+                    "stack": "new",
+                    "directory": os.path.join(self.env.out, "new"),
+                    "files": [entry("n")],
+                },
+                handle,
+            )
+        with open(os.path.join(self.work, "hosts", "host-a", "new.sops.yaml"), "w") as handle:
+            handle.write('n: "pulled"\n')
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-m", "new")
+        self.git(self.work, "push", "origin", "HEAD:main")
+        self.assertEqual(self.run_main("--pull"), 0, self.stderr)
+        self.assertEqual(self.read("new", "n"), b"pulled")
+
     def test_failed_pull_renders_nothing(self):
         self.git(self.env.repo, "remote", "set-url", "origin", os.path.join(self.tmp, "missing"))
         self.assertEqual(self.run_main("--pull"), 1, self.stderr)
@@ -442,8 +487,10 @@ class CliTest(unittest.TestCase):
     def test_examples_are_valid(self):
         examples = os.path.join(os.path.dirname(HERE), "examples")
         config = sr.parse_config(os.path.join(examples, "config.yaml"))
-        stack = dict(config["stacks"][0], manifest=os.path.join(examples, "secrets-manifest.yaml"))
-        entries = sr.parse_manifest(config, stack)
+        config["secrets_repo"] = os.path.join(examples, "secrets-repo")
+        stacks = sr.discover_stacks(config)
+        self.assertEqual([stack["name"] for stack in stacks], ["example-stack"])
+        entries = sr.parse_manifest(config, stacks[0])
         self.assertEqual([e["name"] for e in entries], ["app_db_password", "db_password"])
 
 

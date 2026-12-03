@@ -1,4 +1,4 @@
-# Example secrets-manifest.yaml for a stack. Placeholders only.
+# Example manifest: hosts/host-a/example-stack.manifest.yaml in the secrets repository. Placeholders only.
 version: 1
 host: host-a
 stack: example-stack

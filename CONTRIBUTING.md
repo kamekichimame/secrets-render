@@ -32,13 +32,13 @@ Before opening a pull request, check the diff for anything that names a real hos
 | Test | Command | Covers |
 |---|---|---|
 | unit | `python3 -m unittest discover -s tests` | validation, fail-closed rules, rendering, `--pull`, `--check`. Runs as any user; `tests/fake_sops.py` stands in for sops |
-| integration | `docker run --rm --privileged -v "$PWD":/src:ro alpine:3.21 /src/tests/integration.sh` | as root with the real sops and age: ownership for other uids, exact content, reading through a bind mount, decryption failures, the tmpfs check |
+| integration | `docker run --rm --privileged -v "$PWD":/src:ro alpine:3.21 /src/tests/integration.sh` | as root with the real sops and age: ownership for other uids, exact content, reading through a bind mount, decryption failures, the tmpfs check. Remove the `alpine` image afterwards if you pulled it only for this |
 
 CI runs both on every push and pull request.
 
 `SECRETS_RENDER_SOPS` overrides the sops command. The unit tests use it to point at the fake.
 
-The systemd unit is not covered by CI. After changing `systemd/secrets-render.service`, check it on a systemd host or container: start, restart, stop (files must stay), a failing render (unit fails, files kept), and a reboot (renders at boot without network).
+The systemd unit is not covered by CI. After changing `systemd/secrets-render.service`, check it on a systemd host or container: start, restart, stop (files must stay), a failing render (unit fails, files kept), and a reboot (renders at boot without network). The unit's only capability is `CAP_CHOWN`; it reads only root-owned files.
 
 ## Releases
 

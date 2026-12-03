@@ -45,8 +45,8 @@ EOF
 grep -q 'db-secret-value' "$REPO/hosts/host-a/example-stack.sops.yaml" && fail "value stored in clear"
 pass "encrypted for host and admin"
 
-mkdir -p /srv/example-stack
-cat > /srv/example-stack/secrets-manifest.yaml <<'EOF'
+MANIFEST="$REPO/hosts/host-a/example-stack.manifest.yaml"
+cat > "$MANIFEST" <<'EOF'
 version: 1
 host: host-a
 stack: example-stack
@@ -68,14 +68,11 @@ EOF
 
 mkdir -p /etc/secrets-render
 cat > /etc/secrets-render/config.yaml <<EOF
-version: 1
+version: 2
 host: host-a
 age_key_file: /etc/sops/age/keys.txt
 secrets_repo: $REPO
 output_root: /run/secrets
-stacks:
-  - name: example-stack
-    manifest: /srv/example-stack/secrets-manifest.yaml
 EOF
 
 # --check decrypts with the host key and writes nothing.
@@ -117,8 +114,8 @@ pass "bind-mounted files readable by their owner only; host path closed"
 for f in app_db_password db_password tls_key; do umount "/ctr/$f"; done
 
 # A manifest entry with no value fails the stack and leaves the files in place.
-cp /srv/example-stack/secrets-manifest.yaml /root/manifest.bak
-cat >> /srv/example-stack/secrets-manifest.yaml <<'EOF'
+cp "$MANIFEST" /root/manifest.bak
+cat >> "$MANIFEST" <<'EOF'
   - name: missing_one
     owner: 0
     group: 0
@@ -133,13 +130,14 @@ pass "missing value fails closed, previous files kept"
 mkdir -p "$REPO/hosts/host-b"
 printf 'a: "b"\n' > "$REPO/hosts/host-b/example-stack.sops.yaml"
 (cd "$REPO" && SOPS_AGE_KEY_FILE=/root/admin.txt sops --encrypt --in-place hosts/host-b/example-stack.sops.yaml)
-cp /root/manifest.bak /srv/example-stack/secrets-manifest.yaml
-cat >> /etc/secrets-render/config.yaml <<'EOF'
-    sops_file: hosts/host-b/example-stack.sops.yaml
-EOF
+cp /root/manifest.bak "$MANIFEST"
+cp "$REPO/hosts/host-a/example-stack.sops.yaml" /root/sops.bak
+cp "$REPO/hosts/host-b/example-stack.sops.yaml" "$REPO/hosts/host-a/example-stack.sops.yaml"
 if python3 "$RENDER" 2>/tmp/log; then fail "foreign SOPS file did not fail"; fi
 grep -q 'sops could not decrypt' /tmp/log || { cat /tmp/log; fail "message"; }
-pass "file not encrypted for this host fails"
+check_file app_db_password 1000:1000 400
+pass "file not encrypted for this host fails, previous files kept"
+cp /root/sops.bak "$REPO/hosts/host-a/example-stack.sops.yaml"
 
 # Not on a tmpfs: refuse to start.
 sed -i 's#output_root: /run/secrets#output_root: /var/tmp/secrets#' /etc/secrets-render/config.yaml
